@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import UTC, date, datetime, timedelta
@@ -29,7 +30,7 @@ from io import BytesIO
 
 import requests
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"  # 0.2.0: 브라우저 헤더·차단 응답 진단·Wayback 429 1회 대기·SPY period 일봉
 
 logger = logging.getLogger("margin_poc")
 
@@ -46,7 +47,13 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) "
         "Chrome/120.0.0.0 Safari/537.36"
     ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Upgrade-Insecure-Requests": "1",
 }
+DIAG_HEADERS = ("Server", "Content-Type", "Retry-After", "Akamai-GRN", "X-Cache", "CF-RAY",
+                "Set-Cookie")
+WAYBACK_MAX_WAIT_SEC = 30
 EXPECTED_HEADER_KEYS = ("debit balances", "free credit balances in customers' cash",
                         "free credit balances in customers' securities margin")
 MONTH_RE = re.compile(r"^([A-Za-z]{3})-(\d{2})$")
@@ -64,9 +71,21 @@ def _setup_logging() -> None:
         logging.getLogger(name).setLevel(logging.WARNING)  # STD-SEC-01
 
 
-def _get(url: str, params: dict | None = None) -> requests.Response:
+def _get(url: str, params: dict | None = None, referer: str | None = None) -> requests.Response:
     """제목: HTTP GET 1회(재시도 없음)"""
-    return requests.get(url, headers=HEADERS, params=params, timeout=HTTP_TIMEOUT_SEC)
+    headers = {**HEADERS, "Referer": referer} if referer else HEADERS
+    return requests.get(url, headers=headers, params=params, timeout=HTTP_TIMEOUT_SEC)
+
+
+def _diag(resp: requests.Response) -> dict:
+    """제목: 비정상 응답 진단 — 헤더 일부와 본문 앞 300자(쿠키 값은 이름만)"""
+    headers = {}
+    for k in DIAG_HEADERS:
+        v = resp.headers.get(k)
+        if v is not None:
+            headers[k] = v.split("=", 1)[0] if k == "Set-Cookie" else v
+    body = " ".join(resp.text[:300].split()) if resp.content else ""
+    return {"headers": headers, "body_head": body}
 
 
 def _save(out_dir: str, name: str, data: bytes) -> str:
@@ -176,8 +195,7 @@ def check_s1(out_dir: str) -> dict:
                       last_modified=resp.headers.get("Last-Modified"))
         _save(out_dir, "s1_finra_page.html", resp.content)
         if resp.status_code != 200:
-            result["ok"] = False
-            result["error"] = f"HTTP {resp.status_code}"
+            result.update(ok=False, error=f"HTTP {resp.status_code}", diag=_diag(resp))
             return result
         html = resp.text
         parsed = parse_margin_table(html)
@@ -273,14 +291,14 @@ def normalize_xlsx_rows(rows: list[list[str]]) -> list[dict]:
 def check_s2(out_dir: str, xlsx_url: str) -> dict:
     result: dict = {"source": "finra_xlsx", "url": xlsx_url}
     try:
-        resp = _get(xlsx_url)
+        resp = _get(xlsx_url, referer=FINRA_PAGE_URL)
         result.update(status=resp.status_code, bytes=len(resp.content),
                       content_type=resp.headers.get("Content-Type"),
                       last_modified=resp.headers.get("Last-Modified"),
                       etag=resp.headers.get("ETag"))
         _save(out_dir, "s2_margin_statistics.xlsx", resp.content)
         if resp.status_code != 200:
-            result.update(ok=False, error=f"HTTP {resp.status_code}")
+            result.update(ok=False, error=f"HTTP {resp.status_code}", diag=_diag(resp))
             return result
         raw_rows, meta = read_xlsx_rows(resp.content)
         rows = normalize_xlsx_rows(raw_rows)
@@ -315,7 +333,15 @@ def check_s3(out_dir: str) -> dict:
             return result
         raw_url = f"https://web.archive.org/web/{ts}id_/{FINRA_PAGE_URL}"
         resp = _get(raw_url)
+        if resp.status_code == 429:  # 명시적 속도 제한: Retry-After 존중 1회만 대기 후 재요청
+            wait = min(int(resp.headers.get("Retry-After", "10") or 10), WAYBACK_MAX_WAIT_SEC)
+            result["retry_after_wait_sec"] = wait
+            time.sleep(wait)
+            resp = _get(raw_url)
         result.update(raw_url=raw_url, status=resp.status_code, bytes=len(resp.content))
+        if resp.status_code != 200:
+            result.update(ok=False, error=f"HTTP {resp.status_code}", diag=_diag(resp))
+            return result
         _save(out_dir, "s3_wayback_page.html", resp.content)
         parsed = parse_margin_table(resp.text)
         rows = parsed["rows"]
@@ -335,10 +361,12 @@ def check_s3(out_dir: str) -> dict:
 # SPY 일봉 range=max
 # ────────────────────────────────────────────────
 def check_spy(out_dir: str) -> dict:
-    result: dict = {"source": "yahoo_spy_max"}
+    result: dict = {"source": "yahoo_spy_daily"}
     try:
+        # range=max 는 월봉으로 내려오므로(v0.1.0 실측 408봉) period1·period2 로 일봉 요청
         resp = _get(YAHOO_CHART_URL.format(ticker="SPY"),
-                    params={"interval": "1d", "range": "max"})
+                    params={"interval": "1d", "period1": "725846400",
+                            "period2": str(int(datetime.now(UTC).timestamp()))})
         result.update(status=resp.status_code, bytes=len(resp.content))
         _save(out_dir, "spy_chart_max.json", resp.content)
         node = (resp.json().get("chart", {}).get("result") or [{}])[0]
@@ -405,6 +433,9 @@ def _summary_md(summary: dict) -> str:
         else:
             brief = brief or f"{r.get('first_day')}~{r.get('last_day')} bars={r.get('bars')}"
         lines.append(f"| {key} | {r.get('ok')} | {r.get('status')} | {brief} |")
+        if r.get("diag"):
+            d = r["diag"]
+            lines.append(f"|  | | diag | headers={d['headers']} body={d['body_head'][:160]} |")
     cmp_ = summary["compare"]
     lines += ["", f"- S1 vs S2 겹침 {len(cmp_['s1_vs_s2']['overlap'])}개월, "
               f"불일치 {len(cmp_['s1_vs_s2']['mismatch'])}건",
