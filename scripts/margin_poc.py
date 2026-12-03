@@ -27,10 +27,11 @@ import zipfile
 from datetime import UTC, date, datetime, timedelta
 from html.parser import HTMLParser
 from io import BytesIO
+from urllib.parse import quote
 
 import requests
 
-VERSION = "0.2.0"  # 0.2.0: 브라우저 헤더·차단 응답 진단·Wayback 429 1회 대기·SPY period 일봉
+VERSION = "0.3.0"  # 0.3.0: 확인 지표 과거 이력(P0b, DN2026_0136) · 0.2.0: 브라우저 헤더·차단 응답 진단·Wayback 429 1회 대기·SPY period 일봉
 
 logger = logging.getLogger("margin_poc")
 
@@ -40,6 +41,10 @@ FINRA_PAGE_URL = (
 FINRA_XLSX_URL = "https://www.finra.org/sites/default/files/2021-03/margin-statistics.xlsx"
 WAYBACK_AVAILABLE_URL = "https://archive.org/wayback/available"
 YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{ticker}"
+FRED_OBS_URL = "https://api.stlouisfed.org/fred/series/observations"
+HISTORY_YAHOO = ("^VIX", "^VIX3M", "RSP")
+HISTORY_FRED = ("DBAA", "DGS10", "BAMLH0A0HYM2")
+HISTORY_START_EPOCH = "725846400"  # 1993-01-01 UTC
 HTTP_TIMEOUT_SEC = 15
 HEADERS = {
     "User-Agent": (
@@ -394,6 +399,60 @@ def check_spy(out_dir: str) -> dict:
 
 
 # ────────────────────────────────────────────────
+# P0b: 확인 지표 과거 이력 (DN2026_0136)
+# ────────────────────────────────────────────────
+def _mask(text: str) -> str:
+    """제목: 쿼리 파라미터로 보내는 키를 로그·예외에서 가린다(STD-SEC-02)"""
+    key = os.getenv("FRED_API_KEY") or ""
+    return text.replace(key, "***") if key else text
+
+
+def check_yahoo_history(symbol: str) -> dict:
+    result: dict = {"source": f"yahoo:{symbol}"}
+    try:
+        resp = _get(YAHOO_CHART_URL.format(ticker=quote(symbol, safe="")),
+                    params={"interval": "1d", "period1": HISTORY_START_EPOCH,
+                            "period2": str(int(datetime.now(UTC).timestamp()))})
+        result["status"] = resp.status_code
+        node = (resp.json().get("chart", {}).get("result") or [{}])[0]
+        ts = node.get("timestamp") or []
+        quote_ = (node.get("indicators", {}).get("quote") or [{}])[0]
+        closes = quote_.get("close") or []
+        days = [datetime.fromtimestamp(t, tz=UTC).strftime("%Y-%m-%d") for t in ts]
+        result.update(ok=resp.status_code == 200 and len(days) > 250, bars=len(days),
+                      first_day=days[0] if days else None, last_day=days[-1] if days else None,
+                      close_nulls=sum(1 for c in closes if c is None))
+    except Exception as e:  # noqa: BLE001
+        result.update(ok=False, error=f"{type(e).__name__}: {e}")
+    return result
+
+
+def check_fred_history(series_id: str) -> dict:
+    result: dict = {"source": f"fred:{series_id}"}
+    key = os.getenv("FRED_API_KEY") or ""
+    if not key:
+        result.update(ok=False, error="FRED_API_KEY 미설정")
+        return result
+    try:
+        resp = requests.get(FRED_OBS_URL, params={"series_id": series_id, "api_key": key,
+                                                  "file_type": "json",
+                                                  "observation_start": "1990-01-01"},
+                            timeout=HTTP_TIMEOUT_SEC)
+        result["status"] = resp.status_code
+        obs = resp.json().get("observations") or [] if resp.status_code == 200 else []
+        valid = [o for o in obs if o.get("value") not in (None, ".", "")]
+        result.update(ok=resp.status_code == 200 and len(valid) > 250, obs=len(obs),
+                      valid=len(valid), missing=len(obs) - len(valid),
+                      first_day=valid[0]["date"] if valid else None,
+                      last_day=valid[-1]["date"] if valid else None)
+        if resp.status_code != 200:
+            result["error"] = _mask(resp.text[:200])
+    except Exception as e:  # noqa: BLE001
+        result.update(ok=False, error=_mask(f"{type(e).__name__}: {e}"))
+    return result
+
+
+# ────────────────────────────────────────────────
 # 교차 비교
 # ────────────────────────────────────────────────
 def compare(s1: dict, s2: dict, s3: dict) -> dict:
@@ -441,6 +500,12 @@ def _summary_md(summary: dict) -> str:
               f"불일치 {len(cmp_['s1_vs_s2']['mismatch'])}건",
               f"- S1 vs S3 겹침 {len(cmp_['s1_vs_s3']['overlap'])}개월, "
               f"불일치 {len(cmp_['s1_vs_s3']['mismatch'])}건"]
+    lines += ["", "### P0b 확인 지표 과거 이력", "", "| 소스 | ok | 상태 | 시작 | 끝 | 개수 | 결측 |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
+    for r in summary.get("history") or []:
+        lines.append(f"| {r['source']} | {r.get('ok')} | {r.get('status')} | {r.get('first_day')} | "
+                     f"{r.get('last_day')} | {r.get('bars', r.get('valid'))} | "
+                     f"{r.get('close_nulls', r.get('missing'))} {r.get('error') or ''} |")
     return "\n".join(lines) + "\n"
 
 
@@ -462,8 +527,11 @@ def main(argv: list[str] | None = None) -> int:
         s2 = check_s2(args.out, xlsx_url)
         s3 = check_s3(args.out)
         spy = check_spy(args.out)
+        history = [check_yahoo_history(s) for s in HISTORY_YAHOO]
+        history += [check_fred_history(s) for s in HISTORY_FRED]
         summary = {"version": VERSION, "run_at": datetime.now(UTC).isoformat(),
-                   "s1": s1, "s2": s2, "s3": s3, "spy": spy, "compare": compare(s1, s2, s3)}
+                   "s1": s1, "s2": s2, "s3": s3, "spy": spy, "compare": compare(s1, s2, s3),
+                   "history": history}
         with open(os.path.join(args.out, "summary.json"), "w", encoding="utf-8") as f:
             json.dump(summary, f, ensure_ascii=False, indent=2)
         md = _summary_md(summary)
