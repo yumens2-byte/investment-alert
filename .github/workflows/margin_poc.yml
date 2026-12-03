@@ -1,0 +1,50 @@
+name: Margin PoC (DN2026_0135 P0)
+
+# 목적: 신용잔고 이중화 수집 상세설계 v0.1 §2 미확인 3건 실측(읽기 전용)
+#   S1 FINRA 웹페이지 표 · S2 FINRA xlsx · S3 Wayback 스냅샷 · SPY 일봉 range=max
+# 범위: DB 쓰기·발행·Secret 사용 없음 → 모드 변수 없음(STD-MODE-01 대상 아님)
+# cron ↔ if 매핑: schedule 없음(PR·수동 실행 전용). P1 반영 시 이 파일은 삭제한다.
+
+concurrency:
+  group: margin-poc
+  cancel-in-progress: false
+
+"on":
+  pull_request:
+    paths:
+      - "scripts/margin_poc.py"
+      - ".github/workflows/margin_poc.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  poc:
+    name: Margin Source PoC
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests==2.32.3
+
+      - name: Run PoC
+        run: python scripts/margin_poc.py --out poc_out
+
+      - name: Upload PoC artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: margin-poc-${{ github.run_number }}
+          path: poc_out/
+          retention-days: 14
