@@ -2,7 +2,7 @@ name: Margin PoC (DN2026_0135 P0)
 
 # 목적: 신용잔고 이중화 수집 상세설계 v0.1 §2 미확인 3건 실측(읽기 전용)
 #   S1 FINRA 웹페이지 표 · S2 FINRA xlsx · S3 Wayback 스냅샷 · SPY 일봉 range=max
-# 범위: DB 쓰기·발행·Secret 사용 없음 → 모드 변수 없음(STD-MODE-01 대상 아님)
+# 범위: DB 쓰기·발행 없음, Secret은 FRED_API_KEY(읽기)만 → 모드 변수 없음(STD-MODE-01 대상 아님)
 # cron ↔ if 매핑: schedule 없음(PR·수동 실행 전용). P1 반영 시 이 파일은 삭제한다.
 
 concurrency:
@@ -39,6 +39,9 @@ jobs:
           pip install requests==2.32.3
 
       - name: Run PoC
+        env:
+          # DN2026_0136 P0b: FRED 과거 이력 조회(읽기). 이름은 sentiment_daily.yml에서 복사(STD-CFG-02)
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: python scripts/margin_poc.py --out poc_out
 
       - name: Upload PoC artifact
