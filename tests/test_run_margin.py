@@ -263,3 +263,6 @@ def test_ddl_contract() -> None:
     assert "UNIQUE (month, source, value_hash)" in sql
     assert "GRANT SELECT, INSERT ON public.ia_margin_vintage" in sql
     assert "NOTIFY pgrst, 'reload schema'" in sql
+    # 기본 권한 회수 — 원값 이력은 INSERT 전용
+    assert ("REVOKE UPDATE, DELETE, TRUNCATE ON public.ia_margin_vintage "
+            "FROM anon, authenticated, service_role") in sql
