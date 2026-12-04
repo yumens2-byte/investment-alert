@@ -64,6 +64,12 @@ GRANT SELECT, INSERT, UPDATE ON public.ia_margin_publish TO anon, service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.ia_margin_vintage_id_seq TO anon, service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.ia_margin_publish_id_seq TO anon, service_role;
 
+-- Supabase 기본 권한(default privileges)이 새 테이블에 ALL 을 주므로 설계 권한으로 되돌린다
+-- (2026-12-04 운영 적용 시 확인·반영, 마이그레이션 이름 009b_margin_revoke_default_privileges)
+REVOKE UPDATE, DELETE, TRUNCATE ON public.ia_margin_vintage FROM anon, authenticated, service_role;
+REVOKE DELETE, TRUNCATE ON public.ia_margin_monthly FROM anon, authenticated;
+REVOKE DELETE, TRUNCATE ON public.ia_margin_publish FROM anon, authenticated;
+
 COMMIT;
 
 NOTIFY pgrst, 'reload schema';
