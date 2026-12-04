@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from collectors.margin_xlsx_parser import MonthRow
 from config import margin_settings as cfg
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"   # PR #47 리뷰 반영: REVISED 유지, 비교 키에 fc_total 포함
 
 _FINAL = frozenset({cfg.CONFIRMED, cfg.FILE_ONLY, cfg.REVISED})
 
@@ -32,7 +32,8 @@ class MonthDecision:
 
 
 def _cmp_key(r: MonthRow) -> tuple:
-    return (r.debit, r.fc_cash, r.fc_margin)
+    # 2010-01 이전 월은 fc_cash·fc_margin 이 없고 fc_total 만 있으므로 fc_total 까지 비교한다
+    return (r.debit, r.fc_cash, r.fc_margin, r.fc_total)
 
 
 def decide_months(
@@ -78,6 +79,10 @@ def decide_months(
                 month, cfg.REVISED, dec.row, dec.sources,
                 reason=f"이전={_cmp_key(before[1])} 신규={_cmp_key(dec.row)}",
             )
+        elif before and before[0] == cfg.REVISED and dec.status in _FINAL:
+            # 정정된 월은 값이 그대로여도 REVISED 를 유지한다(다음 실행에서 CONFIRMED 로 돌아가
+            # 카드가 발행되는 것을 막음)
+            dec = MonthDecision(month, cfg.REVISED, dec.row, dec.sources, reason="정정 이력 유지")
         out[month] = dec
     return out
 
