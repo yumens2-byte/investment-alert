@@ -1,0 +1,85 @@
+name: Margin Monthly (DN2026_0136)
+
+# 미국 신용잔고(FINRA) 월간 파이프라인 — 상세설계 v0.2
+#   경로 B: data/finra/margin-statistics_YYYY-MM.xlsx 업로드(push) 시 파싱·합의
+#   경로 A: Claude 월간 예약 작업이 ia_margin_vintage 에 넣은 원값을 schedule 실행에서 합의
+#   CONFIRMED(A=B) 월만 live 모드에서 월간 카드 발행(X · Telegram FREE · Facebook)
+#
+# cron ↔ if 매핑(STD-SCHED-01): job if 없음(모든 이벤트에서 실행)
+#   '37 1 16-28 * *'  → KST 매월 16~28일 10:37 (UTC 01:37 같은 날짜)
+#
+# 모드: MARGIN_MODE (dry_run/shadow/live, 미등록·오타 = dry_run). 전역 DRY_RUN 미사용.
+
+concurrency:
+  group: margin-monthly
+  cancel-in-progress: false
+
+"on":
+  schedule:
+    - cron: '37 1 16-28 * *'
+  push:
+    branches: [main]
+    paths:
+      - "data/finra/**"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "모드 (dry_run=계산만, shadow=DB 기록·운영자 알림, live=카드 발행)"
+        type: choice
+        options: [dry_run, shadow, live]
+        default: dry_run
+
+permissions:
+  contents: read
+
+jobs:
+  margin:
+    name: Margin Reconcile & Publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20      # X 발행 전 무작위 대기 최대 600초 포함
+
+    env:
+      # STD-MODE-02 표준식. dispatch 입력은 env 로만 전달(STD-SCHED-08)
+      MARGIN_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || vars.MARGIN_MODE || 'dry_run' }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+      X_API_KEY: ${{ secrets.X_API_KEY }}
+      X_API_SECRET: ${{ secrets.X_API_SECRET }}
+      X_ACCESS_TOKEN: ${{ secrets.X_ACCESS_TOKEN }}
+      X_ACCESS_TOKEN_SECRET: ${{ secrets.X_ACCESS_TOKEN_SECRET }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_FREE_CHANNEL_ID: ${{ secrets.TELEGRAM_FREE_CHANNEL_ID }}
+      TELEGRAM_INTERNAL_CHANNEL_ID: ${{ secrets.TELEGRAM_INTERNAL_CHANNEL_ID }}
+      FACE_PAGE_ID: ${{ secrets.FACE_PAGE_ID }}
+      FACE_PAGE_TOKEN: ${{ secrets.FACE_PAGE_TOKEN }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Create log directory
+        run: mkdir -p logs data/outputs
+
+      - name: Run Margin Pipeline
+        run: python run_margin.py
+
+      - name: Upload artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: margin-monthly-${{ github.run_number }}
+          path: |
+            data/outputs/margin_context.json
+            logs/
+          retention-days: 14
