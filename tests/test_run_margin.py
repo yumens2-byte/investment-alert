@@ -7,6 +7,8 @@ import random
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 import run_margin as rm
 from collectors.margin_xlsx_parser import MonthRow
 from config import margin_settings as cfg
@@ -16,6 +18,12 @@ from tests.margin_fixtures import make_xlsx, real_rows, sample_table
 FRI = datetime(2026, 12, 4, 1, 37, tzinfo=UTC)
 SAT = datetime(2026, 12, 5, 1, 37, tzinfo=UTC)
 NOV26 = datetime(2026, 11, 26, 1, 37, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _no_step_summary(monkeypatch):
+    # CI 에서 테스트 실행 결과가 Actions 작업 요약에 섞이지 않도록 차단
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
 
 
 class FakeStore:
@@ -161,6 +169,20 @@ def test_ms15_conflict_alert_and_no_card(tmp_path) -> None:
     assert store.claims[("2026-10", "ops:CONFLICT")] == "ok"
     payload = json.loads(Path(_out(tmp_path)).read_text(encoding="utf-8"))
     assert payload["card_month"] == "2026-09"
+
+
+def test_revised_month_never_becomes_card_month(tmp_path) -> None:
+    # PR #47 리뷰 1: 정정된 월은 다음 실행(값 동일)에서도 카드 대상이 되지 않는다
+    rows = real_rows()
+    prev = {m: (cfg.CONFIRMED, r) for m, r in rows.items()}
+    prev["2026-10"] = (cfg.REVISED, rows["2026-10"])
+    store = FakeStore(a=rows, prev=prev)
+    deps, sent = _deps(store)
+    assert rm.run(_data_dir(tmp_path), _out(tmp_path), "live", deps) == 0
+    payload = json.loads(Path(_out(tmp_path)).read_text(encoding="utf-8"))
+    assert payload["card_month"] == "2026-09"
+    assert ("2026-10", "x") not in store.claims
+    assert not any(r["month"] == "2026-10-01" for r in store.monthly)   # 정정 사유 보존(덮어쓰기 없음)
 
 
 def test_ms17_reminder_once_after_25th(tmp_path) -> None:

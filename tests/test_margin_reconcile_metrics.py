@@ -49,6 +49,33 @@ def test_no_revised_when_previous_was_single_or_unchanged() -> None:
     assert dec["2026-09"].status == cfg.FILE_ONLY
 
 
+def test_revised_is_sticky_when_values_unchanged() -> None:
+    # PR #47 리뷰 1: 정정 후 같은 값으로 재실행해도 CONFIRMED 로 돌아가지 않아야 한다
+    row = _row("2026-10", 99)
+    prev = {"2026-10": (cfg.REVISED, row)}
+    dec = mr.decide_months({"2026-10": row}, {"2026-10": row}, prev)["2026-10"]
+    assert dec.status == cfg.REVISED
+    dec = mr.decide_months({}, {"2026-10": row}, prev)["2026-10"]
+    assert dec.status == cfg.REVISED
+    # 정정된 월이 다시 바뀌면 새 사유로 REVISED
+    dec = mr.decide_months({}, {"2026-10": _row("2026-10", 98)}, prev)["2026-10"]
+    assert dec.status == cfg.REVISED and "이전=" in dec.reason
+    # 판정 전 상태(CONFLICT)는 정정 이력 유지 대상이 아님
+    prev_c = {"2026-10": (cfg.CONFLICT, row)}
+    assert mr.decide_months({}, {"2026-10": row}, prev_c)["2026-10"].status == cfg.FILE_ONLY
+
+
+def test_pre_2010_total_change_is_revised() -> None:
+    # PR #47 리뷰 2: 2010-01 이전 월은 fc_total 만 있으므로 그 값의 정정도 REVISED
+    old = MonthRow("2009-12", 100, None, None, 500)
+    new = MonthRow("2009-12", 100, None, None, 501)
+    prev = {"2009-12": (cfg.FILE_ONLY, old)}
+    dec = mr.decide_months({}, {"2009-12": new}, prev)["2009-12"]
+    assert dec.status == cfg.REVISED and "501" in dec.reason
+    # A·B 비교에도 fc_total 반영
+    assert mr.decide_months({"2009-12": old}, {"2009-12": new})["2009-12"].status == cfg.CONFLICT
+
+
 def test_jump_warnings() -> None:
     dec = mr.decide_months({}, {"2026-01": _row("2026-01", 100), "2026-02": _row("2026-02", 125),
                                 "2026-03": _row("2026-03", 130)})
