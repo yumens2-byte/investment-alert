@@ -1,7 +1,7 @@
 """
 제목: Alert 친근 톤 헬퍼 모듈 (옵션)
 내용: alert_formatter.py의 format_x/format_tg를 보완하는 친근 톤 생성기.
-      L1은 Claude Sonnet 4.5, L2/L3는 Gemini 2.5 Flash-Lite로 분담.
+      L1은 Claude Sonnet 5.5, L2/L3는 Gemini 2.5 Flash-Lite로 분담.
       영문 뉴스 제목은 Gemini Flash-Lite로 한국어 의역.
 
       KIND_TONE_ENABLED=true 환경변수일 때만 동작.
@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 from core.logger import configure_root_logger, get_logger
 
-VERSION = "1.1.2"  # P4: LLM 호출 timeout
+VERSION = "1.1.3"  # Sonnet 5.5 마이그레이션 (2026-11-30 claude-sonnet-4-5 지원 종료)
 
 # P4 (v1.1.2): LLM 호출 timeout — job timeout(10분) 이전에 fallback 되도록 상한 지정
 _LLM_TEXT_TIMEOUT_SEC: float = float(os.environ.get("KIND_LLM_TIMEOUT_SEC", "20"))
@@ -69,7 +69,12 @@ TG_MIN_LEN = 200
 TG_MAX_LEN = 1500
 
 # 모델 디폴트
-DEFAULT_L1_MODEL = "claude-sonnet-4-5"
+# Sonnet 5.5: 구 claude-sonnet-4-5는 2026-11-30 지원 종료(404) → Sonnet 5.5로 이전.
+# temperature/top_p/top_k·prefill은 400 → 전송하지 않는다.
+DEFAULT_L1_MODEL = "claude-sonnet-5-5"
+# Sonnet 5.5: 짧은 알림 문구 → up-front 추론 끄기 + 최저 effort
+CLAUDE_L1_THINKING = {"type": "between_tools"}
+CLAUDE_L1_OUTPUT_CONFIG = {"effort": "low"}
 DEFAULT_L2_L3_MODEL = "gemini-2.5-flash-lite"
 DEFAULT_TRANSLATE_MODEL = "gemini-2.5-flash-lite"
 
@@ -350,7 +355,7 @@ def translate_news_to_kr(titles: list[str]) -> list[str]:
 # Claude L1 호출
 # ────────────────────────────────────────────────────────
 def _call_claude_l1(prompt_user: str) -> str | None:
-    """제목: Claude Sonnet 4.5로 L1 메시지 생성"""
+    """제목: Claude Sonnet 5.5로 L1 메시지 생성"""
     api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not api_key:
         logger.warning("[alert_formatter_kind] ANTHROPIC_API_KEY 미설정 → L1 skip")
@@ -376,6 +381,8 @@ def _call_claude_l1(prompt_user: str) -> str | None:
             model=model,
             max_tokens=1500,
             system=system_prompt,
+            thinking=CLAUDE_L1_THINKING,
+            output_config=CLAUDE_L1_OUTPUT_CONFIG,
             messages=[{"role": "user", "content": prompt_user}],
         )
         for block in response.content:

@@ -16,7 +16,8 @@ python-dotenv==1.0.1
 tweepy==4.14.0
 
 # 발행 — Claude API (weekly_news_x, alert_formatter_kind L1)
-anthropic>=0.40.0
+# Sonnet 5.5 마이그레이션: thinking({"type": "between_tools"})·output_config(effort) 지원 최소 버전
+anthropic>=2.20.0
 
 # 데이터베이스 — Supabase
 supabase==2.10.0

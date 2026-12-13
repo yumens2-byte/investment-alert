@@ -152,6 +152,6 @@ Step Summary: Thread URL + sidecar 경로 출력
 
 ## 비용 영향
 
-- Claude API (Sonnet 4.5 + web_search): 월 ~$1
+- Claude API (Sonnet 5.5 + web_search): 월 ~$0.8 (단가 $2/$10 per MTok)
 - 기존 X API Basic: $200 (그대로, 추가 비용 0)
 - 기존 GitHub Actions Public: $0 (그대로)

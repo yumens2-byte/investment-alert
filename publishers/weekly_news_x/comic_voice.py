@@ -5,6 +5,10 @@
 
       APPEND_COMIC_VOICE=true 환경변수일 때만 동작.
 
+      모델: Claude Sonnet 5.5 (claude-sonnet-5-5). 구 claude-sonnet-4-5는 2026-11-30 지원 종료.
+      Sonnet 5.5는 temperature/top_p/top_k·prefill을 400으로 거부 → 전송하지 않는다.
+      thinking 미지정 시 adaptive → between_tools + effort low로 최소화.
+
 주요 함수:
   - generate_comic_voice(news_summary): Claude API 호출로 한줄평 생성
   - append_to_archive(md_path, voice_block): 마크다운 끝에 '---' + 블록 추가
@@ -21,14 +25,17 @@ import anthropic
 from config.settings import get_env_bool
 from core.logger import get_logger
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"  # Sonnet 5.5 마이그레이션 (2026-11-30 claude-sonnet-4-5 지원 종료)
 
 logger = get_logger(__name__)
 
 _HERE = Path(__file__).resolve().parent
 PROMPT_PATH = _HERE / "prompts" / "comic_voice.md"
 ARCHIVE_ROOT = _HERE.parent.parent / "logs" / "weekly_news"
-MODEL = "claude-sonnet-4-5"
+MODEL = "claude-sonnet-5-5"
+# Sonnet 5.5: 짧은 1줄 생성 → up-front 추론 끄기 + 최저 effort
+THINKING = {"type": "between_tools"}
+OUTPUT_CONFIG = {"effort": "low"}
 
 
 def generate_comic_voice(news_summary: str) -> str | None:
@@ -61,6 +68,8 @@ def generate_comic_voice(news_summary: str) -> str | None:
             model=MODEL,
             max_tokens=512,
             system=system_prompt,
+            thinking=THINKING,
+            output_config=OUTPUT_CONFIG,
             messages=[{"role": "user", "content": user_msg}],
         )
     except Exception as e:
