@@ -108,7 +108,7 @@ LLM이 가이드라인을 어겨도 시스템이 잡아낸다.
 
 | 등급 | 모델 | 근거 |
 |------|------|------|
-| L1 | **Claude Sonnet 4.5** (`claude-sonnet-4-5`) | 톤 정확도·금기 어휘 회피 안정성 |
+| L1 | **Claude Sonnet 5.5** (`claude-sonnet-5-5`) | 톤 정확도·금기 어휘 회피 안정성 (구 4.5는 2026-11-30 지원 종료) |
 | L2 | **Gemini 2.5 Flash-Lite** (`gemini-2.5-flash-lite`) | 빠름, 토큰 효율 |
 | L3 | **Gemini 2.5 Flash-Lite** | 동일 |
 | 영문 뉴스 한국어화 | **Gemini 2.5 Flash-Lite** + 1주 캐시 | 비용 효율 |

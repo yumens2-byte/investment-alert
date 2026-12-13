@@ -6,6 +6,13 @@
       DRY_RUN과 무관 (수집 단계는 항상 실행).
       ANTHROPIC_API_KEY 환경변수 필수.
 
+      모델: Claude Sonnet 5.5 (claude-sonnet-5-5).
+      구 모델 claude-sonnet-4-5는 2026-11-30 지원 종료(404) → Sonnet 5.5로 이전.
+      Sonnet 5.5 제약 (migration-guide, 2026-12-13 조회):
+        temperature / top_p / top_k, assistant prefill, thinking disabled → 400.
+        thinking 미지정 시 adaptive(추론 토큰이 max_tokens 잠식) → between_tools로 끈다.
+        effort는 Agentic·다단계 도구 사용 권장값 medium.
+
 주요 함수:
   - load_prompt(): 시스템 프롬프트 로드
   - get_today_kst(): KST 기준 today datetime 반환
@@ -28,16 +35,21 @@ import anthropic
 
 from core.logger import get_logger
 
-VERSION = "1.4.1"  # 영어 메타 패턴 12개 추가 (2026-05-18 사고 회귀 방지)
+VERSION = "1.5.0"  # Sonnet 5.5 마이그레이션 (2026-11-30 claude-sonnet-4-5 지원 종료)
 
 logger = get_logger(__name__)
 
 # ────────────────────────────────────────────────────────
 # 모듈 상수
 # ────────────────────────────────────────────────────────
-MODEL = "claude-sonnet-4-5"
-MAX_TOKENS = 4096
+MODEL = "claude-sonnet-5-5"
+# Sonnet 5.5: thinking이 켜지면 추론 토큰도 max_tokens에 포함되므로 여유를 둔다.
+MAX_TOKENS = 8000
 WEB_SEARCH_MAX_USES = 8
+# Sonnet 5.5: thinking 미지정 시 adaptive → between_tools로 up-front 추론을 끈다.
+THINKING = {"type": "between_tools"}
+# Sonnet 5.5: 웹검색 다단계 작업 권장 effort = medium (effort 문서, 2026-12-13 조회)
+OUTPUT_CONFIG = {"effort": "medium"}
 
 _HERE = Path(__file__).resolve().parent
 PROMPT_PATH = _HERE / "prompts" / "us_news_summary.md"
@@ -393,6 +405,8 @@ def main() -> int:
             model=MODEL,
             max_tokens=MAX_TOKENS,
             system=system_prompt,
+            thinking=THINKING,
+            output_config=OUTPUT_CONFIG,
             tools=[{
                 "type": "web_search_20250305",
                 "name": "web_search",

@@ -11,6 +11,11 @@
 
       comic_voice.py와 격리: 마커가 다르며(없음), sidecar 경로도 다름.
 
+      모델: Claude Sonnet 5.5 (claude-sonnet-5-5). 구 claude-sonnet-4-5는 2026-11-30 지원 종료.
+      Sonnet 5.5는 temperature/top_p/top_k·prefill을 400으로 거부 →
+      seed의 temperature는 API로 보내지 않고 sidecar 기록용(변동 의도)으로만 남긴다.
+      변동은 opening/closing/humor 시드와 프롬프트로 낸다.
+
 주요 함수:
   - select_variation_seed(): 시작·종결 패턴 무작위 선택
   - generate_persona_voice(news_summary, seed): Claude API 호출로 한줄평 생성
@@ -40,7 +45,7 @@ import anthropic
 from config.settings import get_env_bool
 from core.logger import configure_root_logger, get_logger
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"  # Sonnet 5.5 마이그레이션 — temperature 전송 제거
 
 logger = get_logger(__name__)
 
@@ -50,7 +55,10 @@ logger = get_logger(__name__)
 _HERE = Path(__file__).resolve().parent
 PROMPT_PATH = _HERE / "prompts" / "persona_voice.md"
 ARCHIVE_ROOT = _HERE.parent.parent / "logs" / "weekly_news"
-MODEL = "claude-sonnet-4-5"
+MODEL = "claude-sonnet-5-5"
+# Sonnet 5.5: 짧은 1줄 생성 → up-front 추론 끄기 + 최저 effort
+THINKING = {"type": "between_tools"}
+OUTPUT_CONFIG = {"effort": "low"}
 SIDECAR_SUFFIX = ".persona.json"
 
 # 출력 검증 임계값
@@ -106,6 +114,7 @@ def select_variation_seed() -> dict:
     # 자조성 유머는 25~35% 빈도
     humor_flag = random.random() < 0.30
     # Claude API 온도는 0.7 ± 0.15
+    # (Sonnet 5.5는 temperature 미지원 → API로 보내지 않고 sidecar에만 기록)
     temperature = round(0.7 + (random.random() - 0.5) * 0.30, 2)
 
     return {
@@ -193,8 +202,9 @@ def generate_persona_voice(news_summary: str, seed: dict) -> str | None:
         response = client.messages.create(
             model=MODEL,
             max_tokens=512,
-            temperature=seed["temperature"],
             system=system_prompt,
+            thinking=THINKING,
+            output_config=OUTPUT_CONFIG,
             messages=[{"role": "user", "content": user_msg}],
         )
     except Exception as e:
@@ -248,6 +258,7 @@ def write_persona_sidecar(archive_path: Path, voice_block: str, seed: dict) -> P
         "opening_pattern": seed["opening_pattern"],
         "closing_pattern": seed["closing_pattern"],
         "humor_flag": seed["humor_flag"],
+        # Sonnet 5.5는 temperature를 400으로 거부 → API 미전송. 변동 의도 기록용.
         "temperature": seed["temperature"],
         "char_count": len(voice_block.strip()),
     }
