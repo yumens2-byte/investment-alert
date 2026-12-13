@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "archive_path": "logs/weekly_news/2026/12/2026-12-13-sunday.md",
+  "published_at_kst": "2026-12-13T21:57:50.766631+09:00",
+  "thread_url": "https://x.com/tiger18272/status/2132097657422442832",
+  "tweet_count": 8,
+  "tweets": [
+    {
+      "index": 1,
+      "tweet_id": "2132097657422442832"
+    },
+    {
+      "index": 2,
+      "tweet_id": "2132097658546458766"
+    },
+    {
+      "index": 3,
+      "tweet_id": "2132097659649614308"
+    },
+    {
+      "index": 4,
+      "tweet_id": "2132097660786184377"
+    },
+    {
+      "index": 5,
+      "tweet_id": "2132097662031896836"
+    },
+    {
+      "index": 6,
+      "tweet_id": "2132097663147614672"
+    },
+    {
+      "index": 7,
+      "tweet_id": "2132097664351367351"
+    },
+    {
+      "index": 8,
+      "tweet_id": "2132097665513246956"
+    }
+  ],
+  "status": "published",
+  "force_republished": false
+}
