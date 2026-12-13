@@ -18,6 +18,7 @@
   - get_today_kst(): KST 기준 today datetime 반환
   - build_user_message(today): user role 메시지 조립
   - extract_text_from_response(response): tool_use 블록 제외 텍스트 추출
+  - strip_leading_preamble(text): 스레드 헤더 '**🧵' 앞 모델 진행 멘트 제거
   - save_archive(content, today): logs/weekly_news/YYYY/MM/...md 저장
   - main(): 위 단계 일괄 실행 + GITHUB_OUTPUT 기록
 """
@@ -35,7 +36,8 @@ import anthropic
 
 from core.logger import get_logger
 
-VERSION = "1.5.0"  # Sonnet 5.5 마이그레이션 (2026-11-30 claude-sonnet-4-5 지원 종료)
+VERSION = "1.5.1"  # 선두 진행 멘트('**🧵' 이전 텍스트) 코드 차단 (2026-12-13)
+# 구 1.5.0: Sonnet 5.5 마이그레이션 (2026-11-30 claude-sonnet-4-5 지원 종료)
 
 logger = get_logger(__name__)
 
@@ -50,6 +52,9 @@ WEB_SEARCH_MAX_USES = 8
 THINKING = {"type": "between_tools"}
 # Sonnet 5.5: 웹검색 다단계 작업 권장 effort = medium (effort 문서, 2026-12-13 조회)
 OUTPUT_CONFIG = {"effort": "medium"}
+# 프롬프트 v6 규칙: 출력 첫 글자는 반드시 '**🧵'. 모델이 web_search 진행 멘트를
+# 앞에 붙이는 사례가 있어(2026-09-05·10-17·11-14 archive) 코드로 강제한다.
+THREAD_HEADER_MARKER = "**🧵"
 
 _HERE = Path(__file__).resolve().parent
 PROMPT_PATH = _HERE / "prompts" / "us_news_summary.md"
@@ -142,11 +147,32 @@ def build_user_message(today: datetime) -> str:
     )
 
 
+def strip_leading_preamble(text: str) -> str:
+    """
+    제목: 스레드 헤더 앞 모델 진행 멘트 제거
+    내용: 프롬프트 v6 규칙(출력 첫 글자는 '**🧵')을 코드로 강제한다.
+          모델이 web_search 진행 상황('먼저 최근 뉴스를 수집하겠습니다.' 등)을
+          헤더 앞에 붙이면 X 1번 트윗이 그 멘트로 시작하므로, 첫 헤더 이전
+          텍스트를 잘라낸다. 헤더 마커가 없으면 원문을 그대로 둔다(본문 보호).
+
+    Args:
+        text: 추출된 텍스트
+
+    Returns:
+        str: 헤더부터 시작하는 텍스트 (strip 적용)
+    """
+    idx = text.find(THREAD_HEADER_MARKER)
+    if idx <= 0:
+        return text.strip()
+    return text[idx:].strip()
+
+
 def extract_text_from_response(response: anthropic.types.Message) -> str:
     """
     제목: 응답에서 최종 텍스트 추출
     내용: response.content는 [TextBlock, ServerToolUseBlock, ToolResultBlock, ...] 혼합.
           block.type == "text" 인 것만 추려서 합친다.
+          (헤더 앞 진행 멘트 제거는 메타 패턴 검증 뒤 main()에서 strip_leading_preamble로)
 
     Args:
         response: Anthropic Messages API 응답
@@ -541,6 +567,39 @@ def main() -> int:
         return 1
 
     logger.info(f"[collect]   ✅ 형식 검증 통과 (청크 {chunk_count}개, 메타 패턴 0건)")
+
+    # ─────────────────────────────────────────────────
+    # v1.5.1 (2026-12-13) Step 5.4: 헤더 앞 진행 멘트 제거
+    # 배경: 프롬프트 v6는 "출력 첫 글자는 반드시 '**🧵'"을 요구하지만, 2026-09-05·
+    #   10-17·11-14 archive 처럼 모델이 web_search 진행 멘트를 헤더 앞에 붙인 사례가 있다.
+    #   이 경우 X 1번 트윗이 그 멘트로 시작한다(parse_thread가 앞부분을 자르지 않음).
+    # 순서: 메타 패턴 검증(위) 후에 자른다 — 영어 메타발화 차단 규칙은 그대로 유지.
+    # ─────────────────────────────────────────────────
+    stripped_text = strip_leading_preamble(final_text)
+    if stripped_text != final_text:
+        removed_chars = len(final_text) - len(stripped_text)
+        logger.warning(
+            f"[collect]   ⚠️ 헤더 앞 진행 멘트 {removed_chars}자 제거: "
+            f"{final_text[:60]!r}"
+        )
+        final_text = stripped_text
+        chunks_pre = parse_thread(final_text)
+        chunk_count = len(chunks_pre)
+        logger.info(f"[collect]   🧵 정리 후 청크 수: {chunk_count}개")
+
+        if chunk_count < MIN_CHUNK_COUNT:
+            logger.error(
+                f"[collect]   ❌ 진행 멘트 제거 후 청크 부족 ({chunk_count} < {MIN_CHUNK_COUNT})"
+            )
+            notify_draft_failure(
+                stage="invalid_format",
+                error_msg=(
+                    f"헤더 앞 진행 멘트 제거 후 청크 부족 ({chunk_count} < {MIN_CHUNK_COUNT}).\n"
+                    f"응답 미리보기: {final_text[:200]}..."
+                ),
+                weekday=weekday,
+            )
+            return 1
 
     # ──────────────────────────────────────────────────────────
     # Step 5.5: X 글자수 사전 검증 (v1.3.0 신규, 2026-05-17)

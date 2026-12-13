@@ -1417,6 +1417,93 @@ def test_extract_text_skips_non_text_blocks() -> None:
     assert result == "Hello\nWorld"
 
 
+# ─────────────────────────────────────
+# collect.strip_leading_preamble
+# ─────────────────────────────────────
+@pytest.mark.unit
+def test_strip_leading_preamble_removes_progress_note() -> None:
+    """헤더 앞 모델 진행 멘트("먼저 최근 뉴스를 수집하겠습니다.")를 잘라낸다"""
+    from publishers.weekly_news_x.collect import strip_leading_preamble
+
+    raw = (
+        "먼저 최근 뉴스를 수집하겠습니다.\n"
+        "**🧵 [12/13 미국 주요뉴스 브리핑]**\n\n"
+        "오늘의 핵심: 증시급락 · 유가폭락\n"
+    )
+    out = strip_leading_preamble(raw)
+
+    assert out.startswith("**🧵 [12/13 미국 주요뉴스 브리핑]**")
+    assert "먼저 최근 뉴스를" not in out
+    assert "오늘의 핵심" in out
+
+
+@pytest.mark.unit
+def test_strip_leading_preamble_keeps_clean_text() -> None:
+    """헤더로 이미 시작하면 변경 없음"""
+    from publishers.weekly_news_x.collect import strip_leading_preamble
+
+    clean = "**🧵 [10/30 미국 주요뉴스 브리핑]**\n\n오늘의 핵심: 호르무즈"
+    assert strip_leading_preamble(clean) == clean
+
+
+@pytest.mark.unit
+def test_strip_leading_preamble_without_header_keeps_body() -> None:
+    """헤더 마커가 없으면 본문 보호를 위해 원문 유지(공백만 trim)"""
+    from publishers.weekly_news_x.collect import strip_leading_preamble
+
+    text = "  본문만 있는 응답 (헤더 누락)  "
+    assert strip_leading_preamble(text) == "본문만 있는 응답 (헤더 누락)"
+
+
+@pytest.mark.unit
+def test_extract_text_keeps_preamble_for_meta_guard() -> None:
+    """메타 패턴 검증이 원문을 보도록 extract 단계에서는 앞멘트를 보존한다"""
+    from publishers.weekly_news_x.collect import extract_text_from_response
+
+    preamble_block = MagicMock()
+    preamble_block.type = "text"
+    preamble_block.text = "Let me search for the latest news."
+    body_block = MagicMock()
+    body_block.type = "text"
+    body_block.text = "**🧵 [12/13 미국 주요뉴스 브리핑]**"
+
+    fake_response = MagicMock()
+    fake_response.content = [preamble_block, body_block]
+
+    result = extract_text_from_response(fake_response)
+    assert result.startswith("Let me")
+
+
+@pytest.mark.unit
+def test_collect_main_strips_korean_progress_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """한국어 진행 멘트는 차단이 아니라 제거되어 archive가 '**🧵'로 시작한다"""
+    from publishers.weekly_news_x import collect as col_mod
+
+    monkeypatch.setattr(col_mod, "ARCHIVE_ROOT", tmp_path)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+
+    contaminated = "먼저 최근 뉴스를 수집하겠습니다.\n" + _make_valid_thread_markdown()
+    text_block = MagicMock()
+    text_block.type = "text"
+    text_block.text = contaminated
+    fake_response = MagicMock()
+    fake_response.content = [text_block]
+    fake_client = MagicMock()
+    fake_client.messages.create.return_value = fake_response
+
+    with patch.object(col_mod.anthropic, "Anthropic", return_value=fake_client):
+        result = col_mod.main()
+
+    assert result == 0
+    archives = list(tmp_path.rglob("*.md"))
+    assert len(archives) == 1
+    saved = archives[0].read_text(encoding="utf-8")
+    assert saved.startswith("**🧵")
+    assert "먼저 최근 뉴스를" not in saved
+
+
 # ────────────────────────────────────────────────────────
 # collect.save_archive / build_user_message
 # ────────────────────────────────────────────────────────
