@@ -1,5 +1,7 @@
+-- Migration: 010_add_engagement_loop_tables
 -- Engagement Loop 신규 파이프라인 전용 Supabase 스키마
 -- 기존 alert/news/sector 테이블과 FK 또는 trigger 의존성을 만들지 않는다.
+-- 번호: main에 이미 005_add_alert_run_and_window_claim.sql이 있어 010으로 조정.
 -- 적용 주체: Supabase SQL Editor의 관리자 역할
 
 BEGIN;
@@ -66,7 +68,14 @@ CREATE TABLE IF NOT EXISTS ia_engagement_contents (
             AND approval_expires_at IS NOT NULL
         )
     ),
-    CHECK (status <> 'published' OR (x_post_id IS NOT NULL AND published_at IS NOT NULL))
+    CHECK (
+        status <> 'published' OR (
+            x_post_id IS NOT NULL
+            AND published_at IS NOT NULL
+            AND approval_expires_at IS NOT NULL
+            AND published_at <= approval_expires_at
+        )
+    )
 );
 
 CREATE TABLE IF NOT EXISTS ia_engagement_events (
@@ -174,6 +183,20 @@ CREATE TRIGGER trg_ia_reject_engagement_event_update
 BEFORE UPDATE ON ia_engagement_events
 FOR EACH ROW EXECUTE FUNCTION ia_reject_engagement_event_mutation();
 
+-- DELETE도 거부한다. 상위 row 삭제 시 ON DELETE CASCADE는 events에 DELETE를,
+-- ON DELETE SET NULL은 events에 UPDATE를 시도하므로, 감사 로그가 지워지지 않고
+-- 상위 row 삭제 자체가 롤백되어 차단된다.
+DROP TRIGGER IF EXISTS trg_ia_reject_engagement_event_delete ON ia_engagement_events;
+CREATE TRIGGER trg_ia_reject_engagement_event_delete
+BEFORE DELETE ON ia_engagement_events
+FOR EACH ROW EXECUTE FUNCTION ia_reject_engagement_event_mutation();
+
+-- TRUNCATE는 row trigger를 우회하므로 statement trigger로 함께 막는다.
+DROP TRIGGER IF EXISTS trg_ia_reject_engagement_event_truncate ON ia_engagement_events;
+CREATE TRIGGER trg_ia_reject_engagement_event_truncate
+BEFORE TRUNCATE ON ia_engagement_events
+FOR EACH STATEMENT EXECUTE FUNCTION ia_reject_engagement_event_mutation();
+
 -- Client-side access is denied. Only the server-side service role may bypass RLS.
 ALTER TABLE ia_engagement_loops ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ia_engagement_facts ENABLE ROW LEVEL SECURITY;
@@ -193,6 +216,8 @@ GRANT ALL ON TABLE ia_engagement_loops TO service_role;
 GRANT ALL ON TABLE ia_engagement_facts TO service_role;
 GRANT ALL ON TABLE ia_engagement_contents TO service_role;
 GRANT ALL ON TABLE ia_engagement_events TO service_role;
+-- 감사 이벤트는 append-only이므로 service_role에서도 DELETE/TRUNCATE 권한을 회수한다.
+REVOKE DELETE, TRUNCATE ON TABLE ia_engagement_events FROM service_role;
 GRANT ALL ON TABLE ia_engagement_metrics TO service_role;
 GRANT ALL ON TABLE ia_engagement_responses TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE ia_engagement_facts_id_seq TO service_role;
@@ -209,4 +234,7 @@ COMMIT;
 -- DROP TABLE IF EXISTS ia_engagement_facts;
 -- DROP TABLE IF EXISTS ia_engagement_loops;
 -- DROP FUNCTION IF EXISTS ia_guard_engagement_loop_update();
+-- DROP TRIGGER IF EXISTS trg_ia_reject_engagement_event_truncate ON ia_engagement_events;
+-- DROP TRIGGER IF EXISTS trg_ia_reject_engagement_event_delete ON ia_engagement_events;
+-- DROP TRIGGER IF EXISTS trg_ia_reject_engagement_event_update ON ia_engagement_events;
 -- DROP FUNCTION IF EXISTS ia_reject_engagement_event_mutation();

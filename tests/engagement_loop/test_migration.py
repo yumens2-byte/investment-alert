@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-MIGRATION = Path("db/migrations/005_add_engagement_loop_tables.sql")
+MIGRATION = Path("db/migrations/010_add_engagement_loop_tables.sql")
 PYTEST_CONFIG = Path("pytest.ini")
 
 
@@ -41,6 +41,32 @@ def test_migration_preserves_audit_events_and_limits_sequence_grants() -> None:
     assert "engagement events are append-only" in sql
     assert "ON ALL SEQUENCES IN SCHEMA public" not in sql
     assert "ON SEQUENCE ia_engagement_facts_id_seq" in sql
+
+
+def test_migration_rejects_audit_event_delete_update_and_truncate() -> None:
+    sql = MIGRATION.read_text(encoding="utf-8")
+    assert (
+        "BEFORE UPDATE ON ia_engagement_events\n"
+        "FOR EACH ROW EXECUTE FUNCTION ia_reject_engagement_event_mutation();" in sql
+    )
+    assert (
+        "BEFORE DELETE ON ia_engagement_events\n"
+        "FOR EACH ROW EXECUTE FUNCTION ia_reject_engagement_event_mutation();" in sql
+    )
+    assert (
+        "BEFORE TRUNCATE ON ia_engagement_events\n"
+        "FOR EACH STATEMENT EXECUTE FUNCTION ia_reject_engagement_event_mutation();" in sql
+    )
+    # 상위 loop/content 삭제(CASCADE/SET NULL)도 같은 trigger로 차단되며,
+    # service_role의 DELETE/TRUNCATE 권한은 회수한다.
+    assert "ON DELETE CASCADE" in sql
+    assert "REVOKE DELETE, TRUNCATE ON TABLE ia_engagement_events FROM service_role;" in sql
+
+
+def test_migration_requires_publication_within_approval_window() -> None:
+    sql = MIGRATION.read_text(encoding="utf-8")
+    assert "AND approval_expires_at IS NOT NULL" in sql
+    assert "AND published_at <= approval_expires_at" in sql
 
 
 def test_pytest_console_entrypoint_can_import_repo_packages() -> None:

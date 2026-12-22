@@ -39,7 +39,7 @@ DB check는 status 값의 철자만 제한하고 `open → planned`, `closed →
 
 `append_event()`가 일반 upsert를 사용해 동일 `event_id`의 기존 감사 이벤트를 갱신할 수 있었다.
 
-**수정:** repository는 `ignore_duplicates=True`로 충돌 시 DO NOTHING을 요청하고, DB trigger는 service role을 포함한 모든 UPDATE를 거부한다.
+**수정:** repository는 `ignore_duplicates=True`로 충돌 시 DO NOTHING을 요청하고, DB trigger는 service role을 포함한 모든 UPDATE·DELETE·TRUNCATE를 거부한다. 상위 테이블의 `ON DELETE CASCADE`/`ON DELETE SET NULL`도 같은 trigger에 막혀 감사 로그가 지워지지 않으며, service role의 DELETE/TRUNCATE 권한도 회수했다.
 
 ### F-04 기존 Supabase sequence까지 광범위하게 권한 부여 — 수정
 
@@ -51,7 +51,7 @@ migration의 `ALL SEQUENCES IN SCHEMA public`은 신규 파이프라인이 필�
 
 기존 constraint는 X post ID와 발행 시각만 있으면 승인 hash나 승인자 없이 `published`가 될 수 있었다.
 
-**수정:** `approved`와 `published`는 승인 hash가 본문 hash와 일치하고 승인자·승인 시각·만료 시각이 모두 존재해야 한다.
+**수정:** `approved`와 `published`는 승인 hash가 본문 hash와 일치하고 승인자·승인 시각·만료 시각이 모두 존재해야 하며, `published`는 `published_at <= approval_expires_at`까지 만족해야 한다.
 
 ### F-06 조회 장애와 데이터 부재 혼동 — 수정
 

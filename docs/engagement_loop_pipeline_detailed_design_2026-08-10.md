@@ -127,7 +127,7 @@ run_engagement_loop.py
 .github/workflows/engagement_loop_friday.yml
 .github/workflows/engagement_loop_sunday.yml
 tests/engagement_loop/
-db/migrations/005_add_engagement_loop_tables.sql
+db/migrations/010_add_engagement_loop_tables.sql
 ```
 
 워크플로우를 하나의 복잡한 YAML로 합치지 않고 슬롯별로 분리한다. 한 슬롯 장애가 다른 슬롯의 수동 재실행과 운영 판단을 방해하지 않게 하기 위함이다. 공통 로직은 모두 `service.py`에 두고 YAML에는 스케줄과 secret wiring만 둔다.
@@ -260,7 +260,7 @@ ia_engagement_loops       # 주간 aggregate와 불변 criterion
 └── ia_engagement_responses # 원문 없는 해시 기반 A/B/C 분류
 ```
 
-모든 테이블은 `ia_engagement_` prefix를 사용하고 기존 테이블과 FK를 맺지 않는다. 세부 DDL, check/unique constraint, index와 rollback은 `db/migrations/005_add_engagement_loop_tables.sql`을 단일 원본으로 사용한다.
+모든 테이블은 `ia_engagement_` prefix를 사용하고 기존 테이블과 FK를 맺지 않는다. 세부 DDL, check/unique constraint, index와 rollback은 `db/migrations/010_add_engagement_loop_tables.sql`을 단일 원본으로 사용한다.
 
 ### 6.2 보안 경계
 
@@ -293,7 +293,7 @@ ia_engagement_loops       # 주간 aggregate와 불변 criterion
 
 ### 6.5 적용 순서와 검증
 
-1. Supabase SQL Editor에서 `db/migrations/005_add_engagement_loop_tables.sql`을 관리자 역할로 실행한다.
+1. Supabase SQL Editor에서 `db/migrations/010_add_engagement_loop_tables.sql`을 관리자 역할로 실행한다.
 2. 기존 GitHub 보호 Environment의 `SUPABASE_URL`, `SUPABASE_KEY`가 해당 프로젝트의 service role credential인지 확인한다.
 3. service role key는 Environment 승인자만 사용할 수 있게 하고 fork PR 및 일반 pull request에는 주입하지 않는다.
 4. 아래 쿼리로 테이블과 RLS를 확인한다.
