@@ -535,6 +535,30 @@ def test_notifier_notify_success_force_republished_badge(
 
 
 @pytest.mark.unit
+def test_notifier_notify_success_accepts_three_args(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """sidecar_path 없이 3인자로 불러도 TypeError 없이 '(unknown)'으로 표시"""
+    from publishers.weekly_news_x import notifier
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "tok")
+    monkeypatch.setenv("TELEGRAM_INTERNAL_CHANNEL_ID", "ch_id")
+
+    captured: dict = {}
+    fake_pub = MagicMock()
+    fake_pub.publish_internal.side_effect = lambda t: captured.setdefault("t", t) or "id"
+    with patch.object(notifier, "TelegramPublisher", return_value=fake_pub):
+        notifier.notify_success(
+            archive_name="2026-12-26-saturday.md",
+            thread_url="https://x.com/h/status/123",
+            tweet_count=0,
+        )
+    text = captured["t"]
+    assert "PUBLISHED" in text
+    assert "(unknown)" in text
+
+
+@pytest.mark.unit
 def test_notifier_notify_failure_includes_stage_and_exit_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
