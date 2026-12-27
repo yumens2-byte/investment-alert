@@ -94,7 +94,7 @@ def notify_success(
     archive_name: str,
     thread_url: str,
     tweet_count: int,
-    sidecar_path: str,
+    sidecar_path: str = "(unknown)",
     force_republished: bool = False,
 ) -> bool:
     """
@@ -105,7 +105,7 @@ def notify_success(
         archive_name: archive .md 파일명 (디렉토리 제외)
         thread_url: X 첫 트윗 URL
         tweet_count: 발행된 트윗 수
-        sidecar_path: sidecar JSON 경로 (저장소 상대)
+        sidecar_path: sidecar JSON 경로 (저장소 상대). 생략 시 '(unknown)'
         force_republished: 강제 재발행 여부
 
     Returns:
